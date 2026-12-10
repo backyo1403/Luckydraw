@@ -14,6 +14,20 @@ Built with Next.js 16, React 19, Tailwind CSS 4, Three.js (React Three Fiber) an
 
 ---
 
+## Live setup (done)
+
+| What | Where |
+|---|---|
+| GitHub | https://github.com/backyo1403/Luckydraw (branch `main`; every push redeploys on Vercel) |
+| Vercel | project `luckydraw` → https://luckydraw-alpha-olive.vercel.app |
+| Firebase | project **Luckydraw** (`luckydraw-d5c7e`): Authentication (Email/Password), Cloud Firestore in `europe-west9` (Paris), rules from `firestore.rules` |
+| Admin | `admin@vietnamairlines.com` (listed in Firestore `admins/{uid}`) |
+
+- Guests: https://luckydraw-alpha-olive.vercel.app/checkin · Admin: `/admin` · Big screen: `/screen` · QR poster: `/qr`
+- The Firebase web config is in `src/lib/firebase.config.ts` (public identifiers; security comes from the rules). `NEXT_PUBLIC_FIREBASE_*` env vars override it if set.
+- To change the rules later: edit `firestore.rules`, then `firebase deploy --only firestore:rules` (or paste into Firebase Console › Firestore › Rules › Publish).
+- To add another admin: create the user in Authentication › Users, then add a document `admins/<that user's UID>` in Firestore.
+
 ## 0. Quick test: `lucky-draw-test.html`
 
 Double-click **`lucky-draw-test.html`** to open it in Chrome or Edge. No install and no internet connection are needed.
