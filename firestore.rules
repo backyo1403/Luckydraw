@@ -1,0 +1,65 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // Admin list: create only in the Firebase Console
+    match /admins/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // Check-in counter + the list of seats already taken.
+    // Guests may only increment the counter by exactly 1 and add exactly one seat.
+    match /meta/counter {
+      allow read: if true;
+      allow create: if isAdmin() || (
+        request.resource.data.value == 1
+        && request.resource.data.taken is list && request.resource.data.taken.size() == 1
+      );
+      allow update: if isAdmin() || (
+        request.resource.data.value == resource.data.value + 1
+        && request.resource.data.taken is list
+        && request.resource.data.taken.size() == resource.data.get('taken', []).size() + 1
+        && request.resource.data.taken.hasAll(resource.data.get('taken', []))
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Checked-in guests
+    match /guests/{id} {
+      // guests can reopen their own pass by ID (but cannot list everyone)
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create: if isAdmin() || (
+        request.resource.data.keys().hasOnly(['title','fullName','company','seqNo','seat','status','prizeId','noShow','createdAt','avatar'])
+        && (!('avatar' in request.resource.data) || (request.resource.data.avatar is map && request.resource.data.avatar.size() <= 10))
+        && request.resource.data.title in ['Mr','Ms']
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() >= 2 && request.resource.data.fullName.size() <= 60
+        && request.resource.data.company is string
+        && request.resource.data.company.size() >= 2 && request.resource.data.company.size() <= 80
+        && request.resource.data.status == 'active'
+        && request.resource.data.prizeId == null
+        && request.resource.data.noShow == false
+        && request.resource.data.seqNo == getAfter(/databases/$(database)/documents/meta/counter).data.value
+        // the random seat must be new: added to the taken list in this same check-in
+        && request.resource.data.seat is string
+        && request.resource.data.seat.matches('^[0-9]{1,2}[A-F]$')
+        && request.resource.data.seat in getAfter(/databases/$(database)/documents/meta/counter).data.taken
+        && (!exists(/databases/$(database)/documents/meta/counter)
+            || !(request.resource.data.seat in get(/databases/$(database)/documents/meta/counter).data.get('taken', [])))
+      );
+      allow update, delete: if isAdmin();
+    }
+
+    // Prizes, draws, screen state: admins only
+    match /prizes/{id}   { allow read, write: if isAdmin(); }
+    match /draws/{id}    { allow read, write: if isAdmin(); }
+    match /control/{id}  { allow read, write: if isAdmin(); }
+  }
+}

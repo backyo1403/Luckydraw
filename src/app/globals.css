@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+@theme {
+  --color-teal: #0b6b84;
+  --color-teal-dark: #064a5c;
+  --color-teal-deep: #03303c;
+  --color-jade: #3fb0a5;
+  --color-gold: #c9a24b;
+  --color-gold-light: #e7cd85;
+  --color-gold-dark: #9c7a2c;
+  --color-cream: #f7f1e3;
+  --font-sans: "Be Vietnam Pro", ui-sans-serif, system-ui, sans-serif;
+}
+
+html, body { height: 100%; }
+html {
+  background: #064a5c; /* colour shown when iOS rubber-band scrolls past the page */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  font-family: var(--font-sans);
+  color: #10333d;
+  background: #f4f1ea;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* iOS: inputs must be >= 16px or Safari zooms in on focus */
+input, select, textarea { font-size: max(16px, 1em); }
+button { touch-action: manipulation; }
+
+/* iPhone safe areas (notch, Dynamic Island, home indicator) */
+.pt-safe { padding-top: max(env(safe-area-inset-top), 12px); }
+.pb-safe { padding-bottom: max(env(safe-area-inset-bottom), 12px); }
+.px-safe {
+  padding-left: max(env(safe-area-inset-left), 16px);
+  padding-right: max(env(safe-area-inset-right), 16px);
+}
+.mb-safe { margin-bottom: env(safe-area-inset-bottom); }
+
+/* bottom sheet animation */
+@keyframes sheetUp { from { transform: translateY(100%); } to { transform: none; } }
+.animate-sheet-up { animation: sheetUp .28s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+.animate-fade-in { animation: fadeIn .2s ease both; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+.bg-vna {
+  background:
+    radial-gradient(1200px 600px at 110% -10%, rgba(201,162,75,.25), transparent 60%),
+    radial-gradient(900px 600px at -10% 110%, rgba(63,176,165,.25), transparent 60%),
+    linear-gradient(160deg, #064a5c 0%, #0b6b84 55%, #0a5d73 100%);
+}
+
+.gold-band {
+  background: linear-gradient(180deg, #d2ac55 0%, #b8913a 55%, #a7822f 100%);
+}
+
+.ticket-paper {
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.6), rgba(255,255,255,0) 30%),
+    #fbf9f4;
+}
+
+.perforation {
+  background-image: radial-gradient(circle, rgba(0,0,0,.18) 1.2px, transparent 1.6px);
+  background-size: 8px 8px;
+}
+
+.field-label { font-size: var(--label-size, 9px); letter-spacing: .04em; color: #6b6b6b; text-transform: uppercase; line-height: 1.15; }
+.field-value { font-weight: 600; color: #1b1b1b; letter-spacing: .02em; text-transform: uppercase; }
+
+@keyframes floatUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.animate-float-up { animation: floatUp .6s cubic-bezier(.2,.8,.2,1) both; }
+
+@keyframes shine { 0% { transform: translateX(-120%) skewX(-20deg); } 100% { transform: translateX(220%) skewX(-20deg); } }
+.shine::after {
+  content: ""; position: absolute; inset: 0; width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.35), transparent);
+  animation: shine 3.2s ease-in-out infinite; pointer-events: none;
+}
+
+/* larger labels on the phone pass; utilities (text-[..]) still win for values */
+.pass-portrait { --label-size: 10.5px; }
+@layer base { .pass-portrait .field-value { font-size: 16px; } }
