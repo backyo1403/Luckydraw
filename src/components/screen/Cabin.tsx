@@ -8,7 +8,7 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { Guest } from "@/lib/data/types";
 import { seatOf, shortName } from "@/lib/names";
-import { PRIZES } from "@/lib/config";
+import { PRESENTER, PRIZES } from "@/lib/config";
 import { attendantAt, cameraAt, ease, FRONT_Z, PART_FRONT_Z, PITCH, rowZ, SEAT_X, winnerAt, type Director } from "./director";
 import { Figure, type FigureHandle } from "./Figure";
 import {
@@ -494,6 +494,49 @@ export const ATTENDANT_SPEC: CharacterSpec = {
   outfitColor: "#36b3a5",
 };
 
+/** The guest presenter who hands over the grand prize (Business Class ticket) instead of the flight attendant */
+export const PRESENTER_SPEC: CharacterSpec = {
+  title: "Mr",
+  avatar: { hair: "sidepart", hairColor: 0, skin: 1, outfit: "suit", color: 0, shoes: "shoes", shoeColor: 1, hat: "none", beard: "none", face: "happy" },
+  outfitColor: "#0d1430", // navy suit
+  look: { shirt: "#a9cdf5", tieDots: true, pin: true }, // light blue shirt, navy polka-dot tie, lapel pin
+};
+
+/** Name tag that floats above the presenter's head */
+function PresenterLabel({ fig, name }: { fig: React.RefObject<FigureHandle | null>; name: string }) {
+  const g = useRef<THREE.Group>(null);
+  const v = useMemo(() => new THREE.Vector3(), []);
+  useFrame(() => {
+    if (!fig.current || !g.current) return;
+    fig.current.boneWorld("head", v);
+    g.current.position.set(v.x, v.y + 0.42, v.z);
+    g.current.visible = fig.current.group?.visible ?? true;
+  });
+  return (
+    <group ref={g}>
+      <Html center distanceFactor={3.6} zIndexRange={[210, 160]}>
+        <div
+          style={{
+            whiteSpace: "nowrap",
+            padding: "4px 12px",
+            borderRadius: 999,
+            fontSize: 15,
+            fontWeight: 700,
+            fontFamily: "'Be Vietnam Pro', sans-serif",
+            color: "#3b2a07",
+            background: "linear-gradient(180deg,#f6dea0,#d4a640)",
+            border: "2px solid #fff",
+            boxShadow: "0 2px 10px rgba(0,0,0,.35)",
+            pointerEvents: "none",
+          }}
+        >
+          {name}
+        </div>
+      </Html>
+    </group>
+  );
+}
+
 export function seatedPoseFor(p: Seated): Pose {
   return { ...seatedVariant(hashStr(p.guest.id)), x: p.x, z: p.z };
 }
@@ -715,6 +758,7 @@ export function CabinScene({
   hq: boolean;
 }) {
   const plan = director.current.plan!;
+  const presenter = prizeId === PRESENTER.prizeId;
   const crowd = useMemo(() => people.filter((p) => p.guest.id !== winner?.guest.id), [people, winner]);
   const att = useRef<FigureHandle>(null);
   const win = useRef<FigureHandle>(null);
@@ -738,7 +782,7 @@ export function CabinScene({
     const d = director.current;
     const t = d.freeze ?? (performance.now() - d.t0) / 1000;
     const st = attendantAt(plan, t);
-    const hold = Math.max(Math.min(1, st.present * 3), t >= plan.tArrive ? ease((t - plan.tArrive) / 0.5) : 0);
+    const hold = Math.max(Math.min(1, st.present * 3), Math.min(1, st.tease * 3), t >= plan.tArrive ? ease((t - plan.tArrive) / 0.5) : 0);
 
     // --- flight attendant ---
     if (att.current) {
@@ -746,6 +790,11 @@ export function CabinScene({
       // arms: relaxed (voucher in one hand at her side) -> both hands holding it -> showing it
       const arms = lerpArms(relaxedArms(st.phase * Math.PI, st.walking), HOLD, hold);
       pose = { ...pose, ...lerpArms(arms, PRESENT, st.present) };
+      // fake-out: arms stretched out towards the guest, waggling
+      if (st.tease > 0) {
+        const OFFER = { shL: 1.42 + st.wave * 0.08, shR: 1.42 - st.wave * 0.08, shOutL: -0.22, shOutR: -0.22, elL: 0.22, elR: 0.22 };
+        pose = { ...pose, ...lerpArms(pose as typeof HOLD, OFFER, st.tease) };
+      }
       if (st.reach > 0) {
         const inner = { sh: 0.85, out: -0.15, el: 0.55 };
         const outer = { sh: 0.12, out: 0.14, el: 0.25 };
@@ -803,6 +852,11 @@ export function CabinScene({
       carry.addScaledVector(right, 0.035).addScaledVector(fwd, 0.04);
       carry.y -= 0.1;
       hands.lerpVectors(carry, hands, ease(hold));
+      // waggle the card sideways in front of the teased guest
+      if (st.tease > 0) {
+        hands.addScaledVector(right, st.wave * 0.06 * st.tease);
+        hands.addScaledVector(fwd, 0.03 * st.tease);
+      }
       // ceremony: both inner hands (hers and the winner's) hold the bottom edge, card in front of them
       const C = new THREE.Vector3(0, 1.12, plan.zc - 0.24);
       if (win.current) {
@@ -820,7 +874,7 @@ export function CabinScene({
       while (targetRot - st.rot > Math.PI) targetRot -= Math.PI * 2;
       while (targetRot - st.rot < -Math.PI) targetRot += Math.PI * 2;
       const yawHold = lerp(st.rot + Math.PI / 2, st.rot, ease(hold));
-      v.rotation.set(-0.06 * st.present - 0.04 * kHand, lerp(yawHold, targetRot, kHand), 0, "YXZ");
+      v.rotation.set(-0.06 * st.present - 0.04 * kHand, lerp(yawHold, targetRot, kHand), st.wave * 0.22 * st.tease, "YXZ");
       v.scale.setScalar((1 + 0.05 * Math.sin(t * 6) * (1 - kHand)) * (1 + 0.15 * ease((t - plan.tReveal) / 0.6)));
     }
 
@@ -869,7 +923,8 @@ export function CabinScene({
           <WinnerLabel guest={winner.guest} gRef={winLabel} revealRef={revealRef} />
         </>
       )}
-      <Figure ref={att} spec={ATTENDANT_SPEC} pose={STANDING} shadows={hq} />
+      <Figure ref={att} spec={presenter ? PRESENTER_SPEC : ATTENDANT_SPEC} pose={STANDING} shadows={hq} />
+      {presenter && <PresenterLabel fig={att} name={PRESENTER.name} />}
       <Voucher prizeId={prizeId} vRef={voucher} />
     </>
   );

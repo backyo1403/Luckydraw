@@ -5,7 +5,7 @@ import { AdminGate } from "@/components/AdminGate";
 import { DemoBadge } from "@/components/Brand";
 import { Sheet, useAsk, type AskOptions } from "@/components/Sheet";
 import { getBackend, isEligible, type Control, type Draw, type Guest, type PrizeState, type ScreenView } from "@/lib/data";
-import { PRIZES } from "@/lib/config";
+import { PRESENTER, PRIZES } from "@/lib/config";
 import { useLive } from "@/lib/useLive";
 import { appHref } from "@/lib/urls";
 import { pad3, seatOf, stripDiacritics } from "@/lib/names";
@@ -251,17 +251,17 @@ function DrawPanel({ prizes, draws, control, counts, guestById, busy, run, ask }
   const currentGuest = current ? guestById.get(current.guestId) : undefined;
   const canDraw = !busy && control.state === "idle" && counts.prizesLeft > 0 && counts.eligible > 0;
   const history = draws.filter((d) => d.status !== "pending").slice().reverse();
-  // prizes listed in the order they were won; open ones last, unnumbered.
-  // A prize being drawn right now still shows as OPEN, so the admin cannot tell which one it is.
-  const won = draws.filter((d) => d.status === "revealed").sort((a, b) => (a.revealedAt ?? a.createdAt) - (b.revealedAt ?? b.createdAt));
-  const prizeRows = [
-    ...won.flatMap((d, i) => {
-      const p = PRIZES.find((x) => x.id === d.prizeId);
-      const st = prizes.find((x) => x.id === d.prizeId);
-      return p && st?.drawId === d.id ? [{ p, g: guestById.get(d.guestId), n: i + 1 as number | undefined }] : [];
-    }),
-    ...PRIZES.filter((p) => !won.some((d) => d.prizeId === p.id && prizes.find((x) => x.id === p.id)?.drawId === d.id)).map((p) => ({ p, g: undefined, n: undefined })),
-  ];
+  // prizes in their fixed draw order; the winner of each is random
+  const nextId = PRIZES.filter((p) => !prizes.find((x) => x.id === p.id)?.winnerGuestId).sort((a, b) => a.order - b.order)[0]?.id;
+  const prizeRows = [...PRIZES]
+    .sort((a, b) => a.order - b.order)
+    .map((p) => {
+      const st = prizes.find((x) => x.id === p.id);
+      const d = st?.drawId ? draws.find((x) => x.id === st.drawId) : undefined;
+      const status: "awarded" | "drawing" | "next" | "open" =
+        d?.status === "revealed" ? "awarded" : d?.status === "pending" ? "drawing" : p.id === nextId ? "next" : "open";
+      return { p, g: status === "awarded" && d ? guestById.get(d.guestId) : undefined, status };
+    });
 
   const view = control.view ?? "plane";
   const VIEWS: [ScreenView, string, string][] = [
@@ -328,14 +328,16 @@ function DrawPanel({ prizes, draws, control, counts, guestById, busy, run, ask }
                 ? "All prizes have been awarded."
                 : counts.eligible === 0
                   ? "No eligible guests yet."
-                  : "Each press awards one prize. Prize and winner are both random and only revealed on the big screen."}
+                  : "Each press awards the next prize in the list to a guest picked at random. The winner is only revealed on the big screen."}
             </p>
           </>
         )}
 
         {drawing && (
           <div className="mt-4 rounded-2xl bg-amber-50 p-4 text-amber-900">
-            <div className="text-[17px] font-semibold animate-pulse">✈️ The flight attendant is on her way…</div>
+            <div className="text-[17px] font-semibold animate-pulse">
+              {control.prizeId === PRESENTER.prizeId ? `✈️ ${PRESENTER.name} is on his way…` : "✈️ The flight attendant is on her way…"}
+            </div>
             <p className="text-[14px] mt-1">The result will appear on the presentation screen.</p>
             <button
               onClick={async () => {
@@ -364,18 +366,24 @@ function DrawPanel({ prizes, draws, control, counts, guestById, busy, run, ask }
           </div>
         )}
 
-        <p className="mt-3 text-[12.5px] text-slate-500">Each press picks one of the remaining prizes at random — there is no fixed order.</p>
+        <p className="mt-3 text-[12.5px] text-slate-500">Prizes are drawn in this order. Each winner is picked at random.</p>
         <ul className="mt-2 divide-y divide-slate-100">
-          {prizeRows.map(({ p, g, n }) => {
+          {prizeRows.map(({ p, g, status }) => {
             return (
-              <li key={p.id} className="py-3 flex items-center gap-3">
-                <div className="h-8 w-8 shrink-0 rounded-full grid place-items-center bg-gold/15 text-gold-dark text-sm font-bold">{n ?? "?"}</div>
+              <li key={p.id} className={`py-3 flex items-center gap-3 ${status === "next" ? "bg-gold/5 -mx-2 px-2 rounded-xl" : ""}`}>
+                <div className="h-8 w-8 shrink-0 rounded-full grid place-items-center bg-gold/15 text-gold-dark text-sm font-bold">{p.order}</div>
                 <div className="flex-1 min-w-0">
                   <div className="text-[15px] font-medium leading-snug">{p.name}</div>
-                  <div className="text-[13px] text-slate-500 truncate">{g ? `${g.title}. ${g.fullName} · ${g.company}` : "Not drawn yet"}</div>
+                  <div className="text-[13px] text-slate-500 truncate">
+                    {g ? `${g.title}. ${g.fullName} · ${g.company}` : status === "drawing" ? "Being drawn on the screen…" : "Not drawn yet"}
+                  </div>
                 </div>
-                {g ? (
+                {status === "awarded" ? (
                   <span className="text-[10px] font-semibold rounded-md bg-emerald-100 text-emerald-700 px-1.5 py-0.5">AWARDED</span>
+                ) : status === "drawing" ? (
+                  <span className="text-[10px] font-semibold rounded-md bg-amber-100 text-amber-800 px-1.5 py-0.5">DRAWING</span>
+                ) : status === "next" ? (
+                  <span className="text-[10px] font-semibold rounded-md bg-gold text-white px-1.5 py-0.5">NEXT</span>
                 ) : (
                   <span className="text-[10px] font-semibold rounded-md bg-slate-100 text-slate-500 px-1.5 py-0.5">OPEN</span>
                 )}
@@ -471,7 +479,7 @@ function ToolsPanel({ control, busy, run, ask, email, onExport }: Shared & { ema
           <button
             disabled={busy || drawing}
             onClick={async () => {
-              if (await ask({ title: "Reset all draw results?", message: "All 5 prizes go back into the draw. This cannot be undone.", confirmLabel: "Reset results", danger: true }))
+              if (await ask({ title: "Reset all draw results?", message: `All ${PRIZES.length} prizes go back into the draw. This cannot be undone.`, confirmLabel: "Reset results", danger: true }))
                 run(() => backend.resetDraws(), "Draw results have been reset");
             }}
             className="w-full min-h-[50px] rounded-2xl border border-red-200 text-[16px] text-red-700 active:bg-red-50 disabled:opacity-40"

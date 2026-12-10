@@ -115,7 +115,7 @@ To run locally against the real Firebase project, copy `.env.example` to `.env.l
 ## 6. How the draw works on the night
 
 - **Idle screen:** a Vietnam Airlines plane flies through a sunset sky with fireworks. The corner shows the number of guests on board and a QR code for late arrivals.
-- **DRAW A PRIZE:** the admin presses the button and the system picks one remaining prize and one eligible guest at random. There is no fixed prize order: any of the 5 prizes can come out first. The admin's prize list shows prizes in the order they were won.
+- **DRAW A PRIZE:** each press gives the **next prize in a fixed order** to an eligible guest picked at random. The 10 prizes, in order: Surprise gift #1, Economy Class ticket, Surprise gift #2, Business Class upgrade voucher #1, Surprise gift #3, Premium Economy Class ticket, Surprise gift #4, Surprise gift #5, Business Class upgrade voucher #2, Business Class ticket. Change the order or the prizes in `src/lib/config.ts` (`PRIZES`, field `order`). The admin's prize list shows them in this order and marks the NEXT one.
   - Random numbers come from `crypto.getRandomValues`.
   - The result is written in a transaction, so the same guest or prize can never be picked twice.
   - Not even the admin sees the result before the big screen reveals it.
@@ -123,7 +123,8 @@ To run locally against the real Firebase project, copy `.env.example` to `.env.l
   1. The camera flies into a cabin window.
   2. Inside (a Boeing 787-style cabin, 3+3 seats, at least 15 rows, bulkheads with a doorway, logo and screens at both ends, window shades at different heights and sunlight coming in on one side), the camera tours the aisle for about 10 seconds. Every guest sits in the seat printed on their pass, as their own avatar, with a name label.
   3. The flight attendant in an áo dài steps out of the galley through the bulkhead doorway and shows the voucher (Vietnam Airlines logo + prize name).
-  4. She walks up and down the aisle at random for about 20 seconds, arms relaxed, carrying the voucher at her side; at fake stops she lifts it with both hands.
+  4. She walks up and down the aisle at random for about 30 seconds, arms relaxed, carrying the voucher at her side. At some stops she turns to a guest, holds the voucher out and waggles it as if to hand it over, then pulls it back and walks on. At the winner's row she first teases the guest across the aisle (the twist), then turns to the real winner.
+  - The grand prize (Business Class ticket) is presented by **Nguyen Tien Hoang** instead of the flight attendant: a character in a navy suit, light blue shirt and navy polka-dot tie, with his name above his head. Set in `PRESENTER` (`src/lib/config.ts`) and `PRESENTER_SPEC` (`src/components/screen/Cabin.tsx`).
   5. She stops at the winner's row (window, middle or aisle seat) and shows the voucher; the camera zooms in on the winner.
   6. The winner stands up, walks out into the aisle and stands next to the flight attendant. She hands over the voucher, they hold it together facing the camera, and the winner cheers: spotlight, confetti, fanfare and the congratulations card.
 - **Continue:** the admin presses it to return to the idle screen before the next prize.

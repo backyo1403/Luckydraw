@@ -372,6 +372,7 @@ export const GEO: Record<string, () => THREE.BufferGeometry> = {
   beardBand: () => new THREE.SphereGeometry(HEAD_R + 0.006, 36, 12, Math.PI * 1.5 - 1.45, 2.9, 1.93, 0.72),
   // upper lip (only for stubble)
   lipBand: () => new THREE.SphereGeometry(HEAD_R + 0.004, 20, 4, Math.PI * 1.5 - 0.3, 0.6, 1.76, 0.08),
+  quiff: () => new THREE.SphereGeometry(0.1, 24, 16),
   // hats
   nonla: () => cone(0.004, 0.345, 0.17, 56, true),
   fedoraCrown: () => new THREE.CylinderGeometry(0.135, 0.163, 0.11, 32),
@@ -398,7 +399,7 @@ export const GEO: Record<string, () => THREE.BufferGeometry> = {
 /* ================================================================== */
 /*  Parts                                                             */
 /* ================================================================== */
-export type MatKey = "skin" | "cloth" | "clothDS" | "hair" | "stubble" | "glossy" | "gold" | "straw" | "stripes" | `hairfx${number}` | `face_${Face}`;
+export type MatKey = "skin" | "cloth" | "clothDS" | "dots" | "hair" | "stubble" | "glossy" | "gold" | "straw" | "stripes" | `hairfx${number}` | `face_${Face}`;
 export type Part = {
   geo: string;
   mat: MatKey;
@@ -411,7 +412,14 @@ export type Part = {
   when?: "seated" | "standing";
 };
 
-export type CharacterSpec = { title: Title; avatar: Avatar; outfitColor?: string; outfitOverride?: Outfit | "pilot" };
+export type CharacterSpec = {
+  title: Title;
+  avatar: Avatar;
+  outfitColor?: string;
+  outfitOverride?: Outfit | "pilot";
+  /** extra styling for special characters (e.g. the guest presenter) */
+  look?: { shirt?: string; tie?: string; tieDots?: boolean; pin?: boolean };
+};
 
 const shade = (hex: string, k: number) => {
   const c = new THREE.Color(hex);
@@ -509,14 +517,18 @@ export function characterParts(spec: CharacterSpec): Part[] {
   switch (outfit) {
     case "suit":
     case "blazer": {
-      const shirt = outfit === "blazer" && !isLight(oc) ? "#f7f7f4" : outfit === "blazer" ? "#2a2a2e" : "#f7f7f4";
+      const shirt = spec.look?.shirt ?? (outfit === "blazer" && !isLight(oc) ? "#f7f7f4" : outfit === "blazer" ? "#2a2a2e" : "#f7f7f4");
       add1({ geo: "vee", mat: "cloth", bone: "spine", pos: [0, 0, front - 0.004], color: shirt });
       add1({ geo: "collar", mat: "cloth", bone: "spine", pos: [0, 0.43, 0], color: shirt });
       for (const s of [-1, 1]) add1({ geo: "lapel", mat: "cloth", bone: "spine", pos: [s * 0.046, 0.31, front - 0.007], rot: [0, 0, s * 0.36], color: shade(oc, 0.72) });
       if (outfit === "suit") {
-        add1({ geo: "tie", mat: "cloth", bone: "spine", pos: [0, 0, front - 0.016], color: isLight(oc) ? "#1f2a44" : pickTie(a) });
-        add1({ geo: "knot", mat: "cloth", bone: "spine", pos: [0, 0.4, front - 0.012], scale: [1, 0.8, 0.6], color: isLight(oc) ? "#1f2a44" : pickTie(a) });
+        const tie = spec.look?.tie ?? (isLight(oc) ? "#1f2a44" : pickTie(a));
+        const tieMat: MatKey = spec.look?.tieDots ? "dots" : "cloth";
+        add1({ geo: "tie", mat: tieMat, bone: "spine", pos: [0, 0, front - 0.016], color: spec.look?.tieDots ? "#ffffff" : tie });
+        add1({ geo: "knot", mat: tieMat, bone: "spine", pos: [0, 0.4, front - 0.012], scale: [1, 0.8, 0.6], color: spec.look?.tieDots ? "#ffffff" : tie });
       }
+      // lapel pin on the left lapel (the character's left is -X)
+      if (spec.look?.pin) add1({ geo: "button", mat: "gold", bone: "spine", pos: [-0.078, 0.27, front - 0.02], scale: [0.9, 0.9, 0.5], color: "#c8ccd2" });
       for (const y of [0.15, 0.08]) add1({ geo: "button", mat: "glossy", bone: "spine", pos: [0, y, front - 0.004], color: "#151515" });
       if (outfit === "blazer") {
         // tailored skirt for blazer + skirt look when wearing heels
@@ -566,6 +578,15 @@ export function characterParts(spec: CharacterSpec): Part[] {
     case "short":
       cap(0.42);
       if (!hatOn) fringe(1);
+      for (const s of [-1, 1]) add1({ geo: "sideburn", mat: hairMat, bone: "head", pos: add(H, [s * 0.162, 0.03, -0.01]), color: hair });
+      break;
+    case "sidepart":
+      // short back and sides, forehead showing, volume swept to one side with a parting
+      cap(0.5);
+      if (!hatOn) {
+        add1({ geo: "quiff", mat: hairMat, bone: "head", pos: add(H, [0.028, 0.142, -0.07]), rot: [0.5, 0.15, -0.3], scale: [1.35, 0.5, 0.95], color: hair });
+        add1({ geo: "quiff", mat: hairMat, bone: "head", pos: add(H, [-0.07, 0.12, -0.055]), rot: [0.4, 0, 0.5], scale: [0.85, 0.42, 0.8], color: hair });
+      }
       for (const s of [-1, 1]) add1({ geo: "sideburn", mat: hairMat, bone: "head", pos: add(H, [s * 0.162, 0.03, -0.01]), color: hair });
       break;
     case "long":
@@ -738,6 +759,7 @@ export function material(key: MatKey): THREE.Material {
   else if (key === "hair") m = new THREE.MeshPhysicalMaterial({ color: "#ffffff", roughness: 0.36, clearcoat: 0.45, clearcoatRoughness: 0.35 });
   else if (key === "glossy") m = new THREE.MeshPhysicalMaterial({ color: "#ffffff", roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.1 });
   else if (key === "gold") m = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.25, metalness: 0.9 });
+  else if (key === "dots") m = new THREE.MeshPhysicalMaterial({ color: "#ffffff", map: dotsTexture(), roughness: 0.6, sheen: 0.4, sheenColor: new THREE.Color("#ffffff") });
   else if (key === "stubble")
     m = new THREE.MeshStandardMaterial({ color: "#ffffff", map: stubbleTexture(), transparent: true, opacity: 0.6, roughness: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
   else if (key === "straw") m = new THREE.MeshStandardMaterial({ color: "#ffffff", map: strawTexture(), roughness: 0.75, side: THREE.DoubleSide });
@@ -760,6 +782,22 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
+  return t;
+}
+/** navy silk with small white polka dots (ties) */
+function dotsTexture() {
+  const t = canvasTex(64, 64, (g) => {
+    g.fillStyle = "#18223f";
+    g.fillRect(0, 0, 64, 64);
+    g.fillStyle = "#eef1f6";
+    for (const [x, y] of [[16, 16], [48, 48]]) {
+      g.beginPath();
+      g.arc(x, y, 6, 0, Math.PI * 2);
+      g.fill();
+    }
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(26, 26); // the tie's UVs are in metres
   return t;
 }
 /** short stubble: fine dots */

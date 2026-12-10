@@ -4,8 +4,10 @@
 // 10 – 12.5   camera flies back to the front galley
 // 12.5 – 17   the flight attendant steps out and shows the voucher
 // 17 – 18.6   camera swings behind her
-// 18.6 – ~39  she walks up and down the aisle at random (~20 s), with fake stops
-// then        she turns to the winner (any seat), hands over the voucher, close-up + reveal
+// 18.6 – ~50  she walks up and down the aisle at random (~30 s). At some stops she turns to a guest,
+//             holds the voucher out and waggles it as if to hand it over… then pulls it back and walks on.
+// then        at the winner's row she first teases the guest across the aisle (the twist),
+//             then turns to the winner (any seat), hands over the voucher, close-up + reveal
 import * as THREE from "three";
 
 export type Phase = "idle" | "flyin" | "cabin";
@@ -30,7 +32,9 @@ const T_SHOW0 = 14.2;
 const T_SHOW1 = 16.4;
 const T_INTRO_END = 17;
 const T_ORBIT_END = 18.6;
-const WALK_TIME = 20;
+const WALK_TIME = 33;
+/** a fake-out: turn to a guest, hold the voucher out, waggle it, pull it back */
+export const TEASE_TIME = 3.4;
 const ORBIT_R = 1.8;
 
 export type Segment = {
@@ -38,7 +42,7 @@ export type Segment = {
   t1: number;
   z0: number;
   z1: number;
-  kind: "walk" | "pause";
+  kind: "walk" | "pause" | "tease";
   /** heading at the start and end of the segment (0 = facing +Z / towards the back) */
   h0: number;
   h1: number;
@@ -91,7 +95,7 @@ export function buildPlan(rows: number, winnerRow: number, winnerCol: number, ra
   let t = T_ORBIT_END;
   let z = ATT_START_Z;
   let heading = 0;
-  const SPEED = 1.15;
+  const SPEED = 1.35;
 
   const walkTo = (z1: number, speed = SPEED, extra = 0.5) => {
     const dir = z1 >= z ? 0 : Math.PI;
@@ -111,32 +115,48 @@ export function buildPlan(rows: number, winnerRow: number, winnerCol: number, ra
     segments.push({ t0: t, t1: t + d, z0: z, z1: z, kind: "pause", h0: heading, h1: heading, look });
     t += d;
   };
+  // turn towards one side of the cabin (look = ±1.35 rad from the heading) and fake a hand-over
+  const tease = (towards: number) => {
+    // heading 0 faces +Z: turning by +a faces +X when walking towards the back
+    const dir = Math.cos(heading) >= 0 ? 1 : -1;
+    segments.push({ t0: t, t1: t + TEASE_TIME, z0: z, z1: z, kind: "tease", h0: heading, h1: heading, look: towards * dir * 1.35 });
+    t += TEASE_TIME;
+  };
 
-  // random walk up and down the aisle for ~20 s
+  // random walk up and down the aisle for ~30 s
   const zMin = rowZ(1) - 0.2;
   const zMax = rowZ(rows) + 0.3;
   const finalZ = wz + STAND_DZ;
   const tEndWalk = T_ORBIT_END + WALK_TIME;
+  // time to get from z to the winner: far away -> normal pace (+ one more tease), then the slow last 3 rows
+  const approach = (from: number) => {
+    const d = Math.abs(finalZ - from);
+    return d > 4 * PITCH ? (d - 3 * PITCH) / SPEED + 0.5 + TEASE_TIME + (3 * PITCH) / 0.8 + 1.2 : d / 0.8 + 1.2;
+  };
   let guard = 0;
+  let stops = 0;
   while (guard++ < 40) {
     const remaining = tEndWalk - t;
-    const finalLeg = Math.abs(finalZ - z) / 0.85 + 1.4;
-    if (remaining <= finalLeg + 1.5) break;
-    // pick a row at least 2 rows away
+    if (remaining <= approach(z) + TEASE_TIME + 1.5) break;
+    // pick a row 2–6 rows away (short legs leave time for more stops)
     let target = z;
-    for (let k = 0; k < 20; k++) {
+    for (let k = 0; k < 40; k++) {
       const r = 1 + Math.floor(rand() * rows);
       const zz = Math.min(zMax, Math.max(zMin, rowZ(r) + 0.1));
-      if (Math.abs(zz - z) >= 2 * PITCH) {
+      const d = Math.abs(zz - z);
+      if (d >= 2 * PITCH && (d <= 6 * PITCH || k > 30)) {
         target = zz;
         break;
       }
     }
     if (target === z) break;
     const legTime = Math.abs(target - z) / SPEED + 0.5;
-    if (t + legTime + 1 + Math.abs(finalZ - target) / 0.85 + 1.4 > tEndWalk + 3) break;
+    if (t + legTime + TEASE_TIME + approach(target) + TEASE_TIME > tEndWalk + 2) break;
     walkTo(target);
-    pause(0.7 + rand() * 0.8, (rand() < 0.5 ? -1 : 1) * (0.7 + rand() * 0.5));
+    // every other stop (and at random) is a tease in front of a guest; the others are quick looks
+    if (stops < 2 || rand() < 0.6) tease(rand() < 0.5 ? -1 : 1);
+    else pause(0.7 + rand() * 0.8, (rand() < 0.5 ? -1 : 1) * (0.7 + rand() * 0.5));
+    stops++;
   }
   // make sure the last leg is long enough to build suspense
   if (Math.abs(finalZ - z) < 2 * PITCH) {
@@ -144,7 +164,14 @@ export function buildPlan(rows: number, winnerRow: number, winnerCol: number, ra
     walkTo(Math.min(zMax, Math.max(zMin, away)));
     pause(0.8, 0.6);
   }
+  // far from the winner: walk briskly to 3 rows away and tease someone there first
+  if (Math.abs(finalZ - z) > 4 * PITCH) {
+    walkTo(finalZ - Math.sign(finalZ - z) * 3 * PITCH);
+    tease(rand() < 0.5 ? -1 : 1);
+  }
   walkTo(finalZ, 0.8, 1.2);
+  // the twist: she first offers it to the guest across the aisle from the winner… then turns round
+  tease(-side);
   const tArrive = t;
   const faceRot = shortest(heading, Math.atan2(wx, wz - finalZ));
   const zc = wz - 0.44; // the leg-room line in front of the winner's seat
@@ -169,6 +196,8 @@ export type AttState = {
   walking: number; // 0..1
   present: number; // 0..1 showing the voucher
   reach: number; // 0..1 handing the voucher over
+  tease: number; // 0..1 holding the voucher out to a guest (fake-out)
+  wave: number; // -1..1 waggling the voucher during a tease
   phase: number; // walk cycle phase
   visible: boolean;
 };
@@ -180,12 +209,14 @@ export function attendantAt(p: CabinPlan, t: number): AttState {
     const z = lerp(ATT_HIDDEN_Z, ATT_START_Z, k);
     const walking = t > T_FLYBACK && t < T_STEP_OUT ? 1 : 0;
     const present = t > T_SHOW0 ? Math.min(ease((t - T_SHOW0) / 0.8), 1 - ease((t - T_SHOW1) / 0.6)) : 0;
-    return { x: 0, z, rot: 0, walking, present, reach: 0, phase: (z - ATT_HIDDEN_Z) * 3.4, visible: t > T_TOUR };
+    return { x: 0, z, rot: 0, walking, present, reach: 0, tease: 0, wave: 0, phase: (z - ATT_HIDDEN_Z) * 3.4, visible: t > T_TOUR };
   }
   let z = ATT_START_Z,
     rot = 0,
     walking = 0,
-    present = 0;
+    present = 0,
+    teaseK = 0,
+    wave = 0;
   for (const s of p.segments) {
     if (t < s.t0) break;
     const k = clamp01((t - s.t0) / (s.t1 - s.t0));
@@ -193,6 +224,16 @@ export function attendantAt(p: CabinPlan, t: number): AttState {
       z = lerp(s.z0, s.z1, easeSine(k));
       rot = s.h1;
       if (k < 1) walking = Math.min(1, Math.min(k, 1 - k) * 6);
+    } else if (s.kind === "tease") {
+      z = s.z0;
+      const e = t - s.t0,
+        D = s.t1 - s.t0;
+      const turn = ease(e / 0.5) * (1 - ease((e - (D - 0.5)) / 0.5));
+      rot = s.h0 + s.look * turn;
+      teaseK = k < 1 ? ease((e - 0.35) / 0.55) * (1 - ease((e - (D - 0.95)) / 0.5)) : 0;
+      // waggle the card in front of the guest's face, faster and faster
+      const w = clamp01((e - 0.9) / 0.3) * (1 - clamp01((e - (D - 1.0)) / 0.3));
+      wave = w * Math.sin((e - 0.9) * (9 + e * 2));
     } else {
       z = s.z0;
       rot = lerp(s.h0, s.h1, ease(k)) + (k < 1 ? s.look * Math.sin(Math.PI * k) : 0);
@@ -218,7 +259,19 @@ export function attendantAt(p: CabinPlan, t: number): AttState {
     // hand over the voucher
     reach = t > p.tHand0 ? ease((t - p.tHand0) / 0.7) : 0;
   }
-  return { x, z, rot, walking, present, reach, phase, visible: true };
+  return { x, z, rot, walking, present, reach, tease: teaseK, wave, phase, visible: true };
+}
+
+/** The tease in progress at time t, if any: which side, how far into it (0..1 blend for the camera) */
+export function teaseAt(p: CabinPlan, t: number): { side: number; k: number; z: number } | null {
+  for (const s of p.segments) {
+    if (s.kind !== "tease" || t < s.t0 - 0.6 || t > s.t1 + 0.6) continue;
+    const k = ease((t - s.t0 + 0.6) / 0.9) * (1 - ease((t - s.t1 + 0.4) / 0.9));
+    // which side of the cabin she faces: rotation +look from a heading that faces +Z turns her to +X
+    const facingSide = Math.sign(Math.sin(s.h0 + s.look));
+    return { side: facingSide || 1, k, z: s.z0 };
+  }
+  return null;
 }
 
 function totalDistance(p: CabinPlan, t: number) {
@@ -281,6 +334,14 @@ export function cameraAt(p: CabinPlan, t: number, att: AttState, outPos: THREE.V
   // 5) random walk: stay on the "front" side of her so passengers' faces are visible
   tmpC.set(0.35, 2.1, att.z - 2.2);
   tmpD.set(0.0, 1.0, att.z + 1.6);
+  // during a tease: from across the aisle, on the guest she is teasing and the waggling voucher
+  const tz = teaseAt(p, t);
+  if (tz && tz.k > 0) {
+    tmpA.set(-tz.side * 0.45, 1.9, tz.z - 1.5);
+    tmpB.set(tz.side * 0.75, 1.12, tz.z + 0.2);
+    tmpC.lerp(tmpA, tz.k);
+    tmpD.lerp(tmpB, tz.k);
+  }
   if (t < p.tArrive - 0.4) {
     outPos.copy(tmpC);
     outLook.copy(tmpD);

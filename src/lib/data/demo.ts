@@ -2,7 +2,7 @@
 // Data lives in the browser's localStorage and syncs between tabs
 // (open /admin and /screen in the same browser to try the draw).
 
-import { PRIZES } from "../config";
+import { nextPrize, PRIZES } from "../config";
 import { cleanName, cleanText, guestKey, pickRandomSeat, seatFromSeq, secureRandomInt } from "../names";
 import { fakeGuest } from "./fake";
 import { sanitizeAvatar } from "../avatar";
@@ -38,7 +38,13 @@ function emptyDb(): DB {
 function load(): DB {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...emptyDb(), ...JSON.parse(raw) };
+    if (raw) {
+      const db: DB = { ...emptyDb(), ...JSON.parse(raw) };
+      // prizes added to the config later
+      PRIZES.forEach((p) => (db.prizes[p.id] ??= { id: p.id, winnerGuestId: null, drawId: null, awardedAt: null }));
+      for (const id of Object.keys(db.prizes)) if (!PRIZES.some((p) => p.id === id)) delete db.prizes[id];
+      return db;
+    }
   } catch {}
   return emptyDb();
 }
@@ -147,11 +153,11 @@ export function createDemoBackend(): Backend {
       const db = load();
       if (db.control.state !== "idle") throw new Error("A draw is still in progress.");
       const eligible = Object.values(db.guests).filter(isEligible);
-      const free = Object.values(db.prizes).filter((p) => !p.winnerGuestId);
-      if (!free.length) throw new Error("All prizes have been awarded.");
+      const next = nextPrize(Object.values(db.prizes).filter((p) => p.winnerGuestId).map((p) => p.id));
+      if (!next) throw new Error("All prizes have been awarded.");
       if (!eligible.length) throw new Error("No eligible guests left to draw.");
       const g = eligible[secureRandomInt(eligible.length)];
-      const p = free[secureRandomInt(free.length)];
+      const p = db.prizes[next.id]; // prizes go in a fixed order; the winner is random
       const id = uid();
       const now = Date.now();
       db.draws[id] = { id, prizeId: p.id, guestId: g.id, status: "pending", createdAt: now, revealedAt: null };

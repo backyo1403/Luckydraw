@@ -3,6 +3,7 @@ import type { Title } from "./names";
 
 export const HAIR_STYLES = [
   { id: "short", label: "Short" },
+  { id: "sidepart", label: "Side part" },
   { id: "long", label: "Long" },
   { id: "bun", label: "Bun" },
   { id: "ponytail", label: "Ponytail" },

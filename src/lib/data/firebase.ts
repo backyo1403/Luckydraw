@@ -21,7 +21,7 @@ import {
   setDoc,
   type Firestore,
 } from "firebase/firestore";
-import { PRIZES } from "../config";
+import { nextPrize, PRIZES } from "../config";
 import { cleanName, cleanText, guestKey, pickRandomSeat, seatFromSeq, secureRandomInt } from "../names";
 import { fakeGuest } from "./fake";
 import { sanitizeAvatar } from "../avatar";
@@ -201,11 +201,11 @@ export function createFirebaseBackend(): Backend {
       for (let attempt = 0; attempt < 4; attempt++) {
         const [gs, ps] = await Promise.all([getDocs(guestsCol), getDocs(prizesCol)]);
         const eligible = gs.docs.map((d) => toGuest(d.id, d.data())).filter(isEligible);
-        const freePrizes = ps.docs.filter((d) => !d.data().winnerGuestId).map((d) => d.id);
-        if (!freePrizes.length) throw new Error("All prizes have been awarded.");
+        const next = nextPrize(ps.docs.filter((d) => d.data().winnerGuestId).map((d) => d.id));
+        if (!next) throw new Error("All prizes have been awarded.");
         if (!eligible.length) throw new Error("No eligible guests left to draw.");
         const guest = eligible[secureRandomInt(eligible.length)];
-        const prizeId = freePrizes[secureRandomInt(freePrizes.length)];
+        const prizeId = next.id; // prizes go in a fixed order; the winner is random
         const drawRef = doc(drawsCol);
         try {
           await runTransaction(db, async (tx) => {
@@ -214,11 +214,11 @@ export function createFirebaseBackend(): Backend {
             const p = await tx.get(doc(prizesCol, prizeId));
             if (c.exists() && c.data().state !== "idle") throw new Error("BUSY");
             if (!g.exists() || !isEligible(toGuest(g.id, g.data()))) throw new Error("RETRY");
-            if (!p.exists() || p.data().winnerGuestId) throw new Error("RETRY");
+            if (p.exists() && p.data().winnerGuestId) throw new Error("RETRY");
             const now = Date.now();
             tx.set(drawRef, { prizeId, guestId: guest.id, status: "pending", createdAt: now, revealedAt: null });
             tx.update(doc(guestsCol, guest.id), { prizeId });
-            tx.update(doc(prizesCol, prizeId), { winnerGuestId: guest.id, drawId: drawRef.id, awardedAt: now });
+            tx.set(doc(prizesCol, prizeId), { winnerGuestId: guest.id, drawId: drawRef.id, awardedAt: now }, { merge: true });
             tx.set(controlRef, { state: "drawing", drawId: drawRef.id, prizeId, guestId: guest.id, updatedAt: now }, { merge: true });
           });
           return;
