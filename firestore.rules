@@ -32,9 +32,8 @@ service cloud.firestore {
 
     // Checked-in guests
     match /guests/{id} {
-      // guests can reopen their own pass by ID (but cannot list everyone)
-      allow get: if true;
-      allow list: if isAdmin();
+      // readable by anyone: the presentation screen (no sign-in) shows every guest in the cabin
+      allow read: if true;
       allow create: if isAdmin() || (
         request.resource.data.keys().hasOnly(['title','fullName','company','seqNo','seat','status','prizeId','noShow','createdAt','avatar'])
         && (!('avatar' in request.resource.data) || (request.resource.data.avatar is map && request.resource.data.avatar.size() <= 10))
@@ -57,9 +56,25 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
-    // Prizes, draws, screen state: admins only
-    match /prizes/{id}   { allow read, write: if isAdmin(); }
-    match /draws/{id}    { allow read, write: if isAdmin(); }
-    match /control/{id}  { allow read, write: if isAdmin(); }
+    // Prizes, draws, screen state: readable by the presentation screen (no sign-in);
+    // only admins write, except the one step the screen does itself: marking the result revealed.
+    match /prizes/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /draws/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+      allow update: if resource.data.status == 'pending'
+        && request.resource.data.status == 'revealed'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'revealedAt']);
+    }
+    match /control/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+      allow update: if resource.data.state == 'drawing'
+        && request.resource.data.state == 'revealed'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state', 'updatedAt']);
+    }
   }
 }

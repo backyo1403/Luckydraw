@@ -23,7 +23,7 @@ Built with Next.js 16, React 19, Tailwind CSS 4, Three.js (React Three Fiber) an
 | Firebase | project **Luckydraw** (`luckydraw-d5c7e`): Authentication (Email/Password), Cloud Firestore in `europe-west9` (Paris), rules from `firestore.rules` |
 | Admin | `admin@vietnamairlines.com` (listed in Firestore `admins/{uid}`) |
 
-- Guests: https://luckydraw-alpha-olive.vercel.app/checkin · Admin: `/admin` · Big screen: `/screen` · QR poster: `/qr`
+- https://luckydraw-alpha-olive.vercel.app opens a start page with four choices: Guest check-in, Admin, Presentation screen, QR code. The QR code leads straight to `/checkin`.
 - The Firebase web config is in `src/lib/firebase.config.ts` (public identifiers; security comes from the rules). `NEXT_PUBLIC_FIREBASE_*` env vars override it if set.
 - To change the rules later: edit `firestore.rules`, then `firebase deploy --only firestore:rules` (or paste into Firebase Console › Firestore › Rules › Publish).
 - To add another admin: create the user in Authentication › Users, then add a document `admins/<that user's UID>` in Firestore.
@@ -107,7 +107,7 @@ To run locally against the real Firebase project, copy `.env.example` to `.env.l
 
 1. Open `/admin` and sign in.
 2. Open **Test tools & reset** › **Create 70 sample guests (TEST)**.
-3. On the projector laptop, open `/screen`, sign in, then press **Full screen** and **Turn on sound**.
+3. On the projector laptop, open `/screen` (no sign-in needed), then press **Full screen** and **Turn on sound**.
 4. In `/admin`, press **DRAW A PRIZE**, watch the screen, then press **Continue**. Also try **Cancel & redraw**.
 5. **Important:** when you are done, press **↺ Reset all guests & prizes** (in Admin › More, or the left column on a computer) **twice**. This deletes all guests and awarded prizes and resets the sequence numbers to 001 and frees all seats.
 6. Open `/qr` and print the QR code, or show it on a screen.
@@ -145,7 +145,7 @@ All event text lives in `src/lib/config.ts`: flight number, from/to, date, gate,
 - Duplicate protection:
   - The same name + company reopens the existing pass.
   - A phone that has already checked in reopens its pass automatically. Use "Check in another guest" to register someone else on the same phone.
-- `/screen` requires an admin sign-in because it reads the guest list.
+- Only `/admin` needs a sign-in (email + password). `/screen`, `/qr` and `/checkin` are open. The guest list, prizes and draw state are therefore readable without signing in (the screen shows them anyway); only admins can change them, apart from the screen marking a result as revealed.
 - Check-in, boarding pass and admin are designed for iPhone first:
   - layouts fit iPhone SE up to Pro Max, and respect the notch and home indicator;
   - on iPhone, "Save to Photos" opens the iOS share sheet; if that is not available, the pass opens as an image to press and hold;

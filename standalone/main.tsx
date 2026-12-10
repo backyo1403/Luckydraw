@@ -48,7 +48,7 @@ function TestHub() {
           <div className="font-semibold text-[#ecd08a]">How to run a draw</div>
           <ol className="mt-2 list-decimal pl-5 space-y-1 text-white/85">
             <li>Open Admin, sign in, and create sample guests (or check in a few guests yourself).</li>
-            <li>Open the Presentation screen in another tab or window. It uses the same sign-in.</li>
+            <li>Open the Presentation screen in another tab or window (no sign-in needed).</li>
             <li>In Admin, press <b>DRAW A PRIZE</b> and watch the screen tab.</li>
             <li>When the winner has been revealed, press <b>Continue</b> in Admin to go back to the flying plane.</li>
           </ol>

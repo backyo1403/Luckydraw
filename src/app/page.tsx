@@ -1,10 +1,5 @@
-import { Suspense } from "react";
-import CheckinForm from "@/components/CheckinForm";
+import HomeHub from "@/components/HomeHub";
 
 export default function Home() {
-  return (
-    <Suspense>
-      <CheckinForm />
-    </Suspense>
-  );
+  return <HomeHub />;
 }
