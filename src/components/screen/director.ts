@@ -262,6 +262,14 @@ export function attendantAt(p: CabinPlan, t: number): AttState {
   return { x, z, rot, walking, present, reach, tease: teaseK, wave, phase, visible: true };
 }
 
+/**
+ * Party mode while the voucher is on its way: coloured "bar" lights in the cabin and the passengers
+ * waving, clapping and cheering to be picked. 0..1, on from the start of the walk until she reaches the winner.
+ */
+export function partyAt(p: CabinPlan, t: number) {
+  return ease((t - T_ORBIT_END + 0.6) / 1.4) * (1 - ease((t - (p.tArrive - 1.2)) / 1.2));
+}
+
 /** The tease in progress at time t, if any: which side, how far into it (0..1 blend for the camera) */
 export function teaseAt(p: CabinPlan, t: number): { side: number; k: number; z: number } | null {
   for (const s of p.segments) {

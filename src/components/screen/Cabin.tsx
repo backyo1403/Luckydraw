@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import * as THREE from "three";
@@ -9,7 +9,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import type { Guest } from "@/lib/data/types";
 import { seatOf, shortName } from "@/lib/names";
 import { PRESENTER, PRIZES } from "@/lib/config";
-import { attendantAt, cameraAt, ease, FRONT_Z, PART_FRONT_Z, PITCH, rowZ, SEAT_X, winnerAt, type Director } from "./director";
+import { attendantAt, cameraAt, ease, partyAt, FRONT_Z, PART_FRONT_Z, PITCH, rowZ, SEAT_X, winnerAt, type Director } from "./director";
 import { Figure, type FigureHandle } from "./Figure";
 import {
   characterParts,
@@ -18,13 +18,16 @@ import {
   lerpPose,
   material,
   partWorld,
+  partyPose,
   PRESENT,
   relaxedArms,
   seatedVariant,
   Skeleton,
   STANDING,
   walkPose,
+  type Bone,
   type CharacterSpec,
+  type Part,
   type Pose,
 } from "./character";
 import { hashStr } from "./hash";
@@ -244,6 +247,14 @@ function Windows({ rows, zBack }: { rows: number; zBack: number }) {
     const patch = new THREE.MeshBasicMaterial({ map: glowTexture(), color: "#ffd9a6", transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
     return { sun, shade, blindSun, blind, bezel, handle, halo, beam, patch };
   }, []);
+  // the sunlight in the cabin fades while the party lights are on
+  useFrame(() => {
+    const k = 1 - 0.85 * cabinFx.party;
+    mats.beam.opacity = 0.06 * k;
+    mats.halo.opacity = 0.28 * k;
+    mats.patch.opacity = 0.4 * k;
+    mats.sun.color.setRGB(1.18 * k + 0.25 * (1 - k), 1.1 * k + 0.3 * (1 - k), 0.95 * k + 0.45 * (1 - k));
+  });
   const bezelGeo = useMemo(() => {
     const outer = roundedRect(WIN_W + 0.09, WIN_H + 0.09, 0.16);
     const inner = roundedRect(WIN_W, WIN_H, 0.12);
@@ -541,26 +552,71 @@ export function seatedPoseFor(p: Seated): Pose {
   return { ...seatedVariant(hashStr(p.guest.id)), x: p.x, z: p.z };
 }
 
+/** Shared per-frame effects state: the scene that is showing sets it, the crowd and lights read it */
+export const cabinFx = { party: 0, t: 0 };
+
+/** Bones whose parts move when the passengers wave, clap and cheer */
+const MOVING = new Set<Bone>(["shL", "elL", "handL", "shR", "elR", "handR", "head"]);
+
+/**
+ * Passengers, instanced: everything is placed once, except arms and heads, which are re-posed every frame
+ * while the party is on (waving, clapping, cheering, bopping) and settle back when it ends.
+ */
 function Crowd({ people, shadows }: { people: Seated[]; shadows: boolean }) {
-  const groups = useMemo(() => {
-    const map = new Map<string, { geo: string; mat: string; m: THREE.Matrix4[]; c: THREE.Color[] }>();
+  const data = useMemo(() => {
+    const stat = new Map<string, { geo: string; mat: string; m: THREE.Matrix4[]; c: THREE.Color[] }>();
+    const dyn = new Map<string, { geo: string; mat: string; parts: { person: number; part: Part }[]; c: THREE.Color[] }>();
     const sk = new Skeleton();
-    for (const p of people) {
+    people.forEach((p, i) => {
       sk.apply(seatedPoseFor(p));
       for (const part of characterParts({ title: p.guest.title, avatar: p.guest.avatar })) {
         if (part.when === "standing") continue;
         const key = `${part.geo}|${part.mat}`;
-        let e = map.get(key);
-        if (!e) map.set(key, (e = { geo: part.geo, mat: part.mat, m: [], c: [] }));
-        e.m.push(partWorld(part, sk));
-        e.c.push(new THREE.Color(part.color));
+        if (MOVING.has(part.bone)) {
+          let e = dyn.get(key);
+          if (!e) dyn.set(key, (e = { geo: part.geo, mat: part.mat, parts: [], c: [] }));
+          e.parts.push({ person: i, part });
+          e.c.push(new THREE.Color(part.color));
+        } else {
+          let e = stat.get(key);
+          if (!e) stat.set(key, (e = { geo: part.geo, mat: part.mat, m: [], c: [] }));
+          e.m.push(partWorld(part, sk));
+          e.c.push(new THREE.Color(part.color));
+        }
       }
-    }
-    return Array.from(map.values());
+    });
+    return { stat: Array.from(stat.values()), dyn: Array.from(dyn.values()) };
   }, [people]);
+
+  const meshes = useRef<(THREE.InstancedMesh | null)[]>([]);
+  const sk = useMemo(() => new Skeleton(), []);
+  const seeds = useMemo(() => people.map((p) => hashStr(p.guest.id + "party")), [people]);
+  const bases = useMemo(() => people.map((p) => seatedPoseFor(p)), [people]);
+  const last = useRef(-1);
+  const tmpM = useMemo(() => new THREE.Matrix4(), []);
+  // each person's moving parts: which instanced mesh and which instance
+  const byPerson = useMemo(() => {
+    const out: { mesh: number; idx: number; part: Part }[][] = people.map(() => []);
+    data.dyn.forEach((e, mi) => e.parts.forEach((pp, idx) => out[pp.person].push({ mesh: mi, idx, part: pp.part })));
+    return out;
+  }, [data, people]);
+
+  // pose every passenger's arms and head (once when calm, every frame while the party is on)
+  useFrame(() => {
+    const k = cabinFx.party;
+    if (k <= 0 && last.current === 0) return;
+    last.current = k > 0 ? 1 : 0;
+    // one skeleton pass per person, then write that person's moving parts
+    people.forEach((_, i) => {
+      sk.apply(partyPose(bases[i], seeds[i], cabinFx.t, k));
+      for (const it of byPerson[i]) meshes.current[it.mesh]?.setMatrixAt(it.idx, partWorld(it.part, sk, tmpM));
+    });
+    meshes.current.forEach((m) => m && (m.instanceMatrix.needsUpdate = true));
+  });
+
   return (
     <>
-      {groups.map((e) => (
+      {data.stat.map((e) => (
         <InstancedStatic
           key={`${e.geo}|${e.mat}|${e.m.length}|${people.length}`}
           geo={geometry(e.geo)}
@@ -570,7 +626,143 @@ function Crowd({ people, shadows }: { people: Seated[]; shadows: boolean }) {
           shadows={shadows && !e.mat.startsWith("face_")}
         />
       ))}
+      {data.dyn.map((e, i) => (
+        <DynamicInstances
+          key={`d|${e.geo}|${e.mat}|${e.parts.length}|${people.length}`}
+          ref={(m) => {
+            meshes.current[i] = m;
+            last.current = -1; // re-pose after (re)mount
+          }}
+          geo={geometry(e.geo)}
+          mat={material(e.mat as never)}
+          count={e.parts.length}
+          colors={e.c}
+          shadows={shadows && !e.mat.startsWith("face_")}
+        />
+      ))}
     </>
+  );
+}
+
+const DynamicInstances = forwardRef<
+  THREE.InstancedMesh,
+  { geo: THREE.BufferGeometry; mat: THREE.Material; count: number; colors: THREE.Color[]; shadows?: boolean }
+>(function DynamicInstances({ geo, mat, count, colors, shadows }, ref) {
+  const local = useRef<THREE.InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const im = local.current;
+    if (!im) return;
+    colors.forEach((c, i) => im.setColorAt(i, c));
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  }, [colors]);
+  return (
+    <instancedMesh
+      ref={(m) => {
+        local.current = m;
+        if (typeof ref === "function") ref(m);
+        else if (ref) ref.current = m;
+      }}
+      args={[geo, mat, count]}
+      frustumCulled={false}
+      castShadow={shadows}
+      receiveShadow={shadows}
+    />
+  );
+});
+
+/* ---------------- Party lights: coloured "bar" lights sweeping the cabin ---------------- */
+const PARTY_COLORS = ["#ff2bd6", "#22d3ff", "#ffd400", "#7c4dff", "#2bff88", "#ff6a1f"];
+function PartyLights({ rows }: { rows: number }) {
+  const zEnd = rowZ(rows) + 0.5;
+  // coloured point lights spread over the cabin, each zone its own colour, pulsing to the beat
+  const zones = useMemo(() => {
+    const n = 4;
+    return Array.from({ length: n }, (_, i) => PART_FRONT_Z + 1.2 + ((zEnd - PART_FRONT_Z - 1.2) * (i + 0.5)) / n);
+  }, [zEnd]);
+  const lights = useRef<(THREE.PointLight | null)[]>([]);
+  // moving-head beams hanging from the ceiling
+  const beams = useMemo(() => {
+    const out: { x: number; z: number; c: number }[] = [];
+    let c = 0;
+    for (let z = PART_FRONT_Z + 1.6; z < zEnd; z += 2.2) for (const x of [-0.75, 0.75]) out.push({ x, z, c: c++ });
+    return out;
+  }, [zEnd]);
+  const beamRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const beamGeo = useMemo(() => {
+    const g = new THREE.ConeGeometry(0.42, 2.5, 24, 1, true);
+    g.translate(0, -1.25, 0); // apex at the top (the lamp), opening downwards
+    return g;
+  }, []);
+  const beamMats = useMemo(
+    () =>
+      beams.map(
+        (b) =>
+          new THREE.MeshBasicMaterial({
+            color: PARTY_COLORS[b.c % PARTY_COLORS.length],
+            map: beamTexture(),
+            transparent: true,
+            opacity: 0,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+            blending: THREE.AdditiveBlending,
+            toneMapped: false,
+          }),
+      ),
+    [beams],
+  );
+  const col = useMemo(() => new THREE.Color(), []);
+  useFrame(() => {
+    const k = cabinFx.party;
+    const t = cabinFx.t;
+    const beat = Math.pow(0.5 + 0.5 * Math.cos(t * Math.PI * 2 * 2.1), 3); // ~126 bpm pulse
+    lights.current.forEach((l, i) => {
+      if (!l) return;
+      // each zone steps through the colours, a beat apart from its neighbours
+      const step = Math.floor(t * 2.1 + i * 1.5);
+      col.set(PARTY_COLORS[(step + i * 2) % PARTY_COLORS.length]);
+      l.color.copy(col);
+      l.intensity = k * (5 + 9 * beat);
+      l.position.x = Math.sin(t * 1.3 + i * 1.7) * 1.1;
+    });
+    beamRefs.current.forEach((m, i) => {
+      if (!m) return;
+      const b = beams[i];
+      m.visible = k > 0.01;
+      m.rotation.set(Math.sin(t * 1.6 + i) * 0.55, 0, Math.cos(t * 1.25 + i * 0.7) * 0.5);
+      const mat = beamMats[i];
+      mat.opacity = k * (0.16 + 0.16 * beat);
+      const step = Math.floor(t * 2.1 + b.c);
+      mat.color.set(PARTY_COLORS[step % PARTY_COLORS.length]);
+    });
+  });
+  return (
+    <group>
+      {zones.map((z, i) => (
+        <pointLight
+          key={z}
+          ref={(l) => {
+            lights.current[i] = l;
+          }}
+          position={[0, 2.45, z]}
+          intensity={0}
+          distance={5.5}
+          decay={1.4}
+        />
+      ))}
+      {beams.map((b, i) => (
+        <mesh
+          key={`${b.x}|${b.z}`}
+          ref={(m) => {
+            beamRefs.current[i] = m;
+          }}
+          geometry={beamGeo}
+          material={beamMats[i]}
+          position={[b.x, 2.9, b.z]}
+          visible={false}
+        />
+      ))}
+    </group>
   );
 }
 
@@ -698,6 +890,17 @@ export function RoomEnv({ intensity = 0.45 }: { intensity?: number }) {
 /* ---------------- Cabin lights (shared by the draw and the idle cabin view) ---------------- */
 export function CabinLights({ rows, hq, sunRef }: { rows: number; hq: boolean; sunRef?: React.RefObject<THREE.DirectionalLight | null> }) {
   const local = useRef<THREE.DirectionalLight>(null);
+  const hemi = useRef<THREE.HemisphereLight>(null);
+  const warm = useRef<(THREE.PointLight | null)[]>([]);
+  const { scene } = useThree();
+  // the cabin lights go down for the party (like a bar), and come back up for the hand-over
+  useFrame(() => {
+    const dim = 1 - 0.8 * cabinFx.party;
+    scene.environmentIntensity = 0.45 * (1 - 0.7 * cabinFx.party);
+    if (hemi.current) hemi.current.intensity = 0.75 * dim;
+    if (sun.current) sun.current.intensity = 1.6 * dim;
+    warm.current.forEach((l) => l && (l.intensity = 3 * dim));
+  });
   const sun = sunRef ?? local;
   const zMid = (rowZ(rows) + 2.4 + FRONT_Z) / 2;
   const len = rowZ(rows) + 2.4 - FRONT_Z;
@@ -720,7 +923,7 @@ export function CabinLights({ rows, hq, sunRef }: { rows: number; hq: boolean; s
     <>
       <color attach="background" args={["#1a2226"]} />
       <RoomEnv />
-      <hemisphereLight args={["#fffaf0", "#46545c", 0.75]} />
+      <hemisphereLight ref={hemi} args={["#fffaf0", "#46545c", 0.75]} />
       <directionalLight
         ref={sun}
         position={[1.2, 6, zMid - 0.6]}
@@ -734,9 +937,20 @@ export function CabinLights({ rows, hq, sunRef }: { rows: number; hq: boolean; s
       />
       {/* warm sunlight from the windows on the sunny side */}
       <directionalLight position={[SUN_SIDE * 6, 3.6, zMid - 1.4]} intensity={0.55} color="#ffd8a8" />
-      {Array.from({ length: Math.ceil((rows + 6) / 4) }, (_, i) => FRONT_Z + 1.5 + i * 4 * PITCH).map((z) => (
-        <pointLight key={z} position={[0, 2.6, z]} intensity={3} distance={6} decay={1.6} color="#ffe7c7" />
+      {Array.from({ length: Math.ceil((rows + 6) / 4) }, (_, i) => FRONT_Z + 1.5 + i * 4 * PITCH).map((z, i) => (
+        <pointLight
+          key={z}
+          ref={(l) => {
+            warm.current[i] = l;
+          }}
+          position={[0, 2.6, z]}
+          intensity={3}
+          distance={6}
+          decay={1.6}
+          color="#ffe7c7"
+        />
       ))}
+      <PartyLights rows={rows} />
     </>
   );
 }
@@ -782,6 +996,8 @@ export function CabinScene({
     const d = director.current;
     const t = d.freeze ?? (performance.now() - d.t0) / 1000;
     const st = attendantAt(plan, t);
+    cabinFx.party = partyAt(plan, t);
+    cabinFx.t = t;
     const hold = Math.max(Math.min(1, st.present * 3), Math.min(1, st.tease * 3), t >= plan.tArrive ? ease((t - plan.tArrive) / 0.5) : 0);
 
     // --- flight attendant ---
@@ -817,7 +1033,9 @@ export function CabinScene({
     // --- winner: stands up, walks to the aisle, faces the camera ---
     const ws = winnerAt(plan, t);
     if (win.current && winnerSeated) {
-      let pose = lerpPose(winnerSeated, { ...STANDING, x: ws.x, z: ws.z }, ws.stand);
+      // while seated the winner waves and claps like everyone else (no giveaway)
+      const seatedNow = partyPose(winnerSeated, hashStr(winner!.guest.id + "party"), t, cabinFx.party);
+      let pose = lerpPose(seatedNow, { ...STANDING, x: ws.x, z: ws.z }, ws.stand);
       pose = walkPose({ ...pose, x: ws.x, z: ws.z, yaw: ws.yaw }, ws.phase, ws.walking);
       if (ws.hold > 0 || ws.cheer > 0) {
         const wave = Math.sin(t * 7) * 0.15 * ws.cheer;
@@ -939,6 +1157,8 @@ export function CabinIdle({ people, rows, hq }: { people: Seated[]; rows: number
   const zEnd = Math.max(1.5, rowZ(rows) - 2.4);
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
+    cabinFx.party = 0;
+    cabinFx.t = t;
     // camera: slow dolly up and down the aisle, looking at the passengers' faces
     const k = (1 - Math.cos((t * Math.PI * 2) / 46)) / 2;
     const z = lerp(-2.6, zEnd, k);

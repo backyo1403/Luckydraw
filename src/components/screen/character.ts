@@ -886,6 +886,77 @@ export function partWorld(p: Part, sk: Skeleton, out = new THREE.Matrix4()) {
   return out.multiplyMatrices(sk.bones[p.bone].matrixWorld, localMatrix(p, _m));
 }
 
+/**
+ * A seated passenger asking to be picked: waving, clapping, cheering or "me! me!" with a raised hand.
+ * k (0..1) blends from the calm seated pose; seed gives each person their own gesture and rhythm.
+ */
+export function partyPose(base: Pose, seed: number, t: number, k: number): Pose {
+  if (k <= 0) return base;
+  const kind = (seed >>> 3) % 5;
+  const ph = ((seed >>> 8) % 628) / 100; // own phase
+  const sp = 0.85 + ((seed >>> 13) % 30) / 100; // own tempo
+  const w = t * sp;
+  let shL = base.shL,
+    shR = base.shR,
+    outL = base.shOutL,
+    outR = base.shOutR,
+    elL = base.elL,
+    elR = base.elR;
+  const right = (seed >>> 5) % 2 === 0;
+  switch (kind) {
+    case 0: {
+      // waving one hand high
+      const a = { sh: 2.6, out: 0.35 + 0.28 * Math.sin(w * 9 + ph), el: 0.45 };
+      if (right) [shR, outR, elR] = [a.sh, a.out, a.el];
+      else [shL, outL, elL] = [a.sh, a.out, a.el];
+      break;
+    }
+    case 1: {
+      // clapping in front of the chest
+      const c = Math.sin(w * 13 + ph);
+      shL = shR = 1.05;
+      elL = elR = 0.95;
+      outL = outR = -0.18 + 0.2 * c;
+      break;
+    }
+    case 2: {
+      // both arms up, cheering
+      shL = shR = 2.7;
+      outL = 0.28 + 0.12 * Math.sin(w * 6 + ph);
+      outR = 0.28 + 0.12 * Math.sin(w * 6 + ph + Math.PI);
+      elL = elR = 0.2;
+      break;
+    }
+    case 3: {
+      // "me! me!": one arm straight up, pumping
+      const a = { sh: 2.95, out: 0.08, el: 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(w * 11 + ph)) };
+      if (right) [shR, outR, elR] = [a.sh, a.out, a.el];
+      else [shL, outL, elL] = [a.sh, a.out, a.el];
+      break;
+    }
+    default: {
+      // both hands waving overhead, opposite each other
+      shL = shR = 2.5;
+      outL = 0.3 + 0.3 * Math.sin(w * 7 + ph);
+      outR = 0.3 + 0.3 * Math.sin(w * 7 + ph + Math.PI);
+      elL = elR = 0.35;
+    }
+  }
+  const L = (a: number, b: number) => a + (b - a) * k;
+  return {
+    ...base,
+    shL: L(base.shL, shL),
+    shR: L(base.shR, shR),
+    shOutL: L(base.shOutL, outL),
+    shOutR: L(base.shOutR, outR),
+    elL: L(base.elL, elL),
+    elR: L(base.elR, elR),
+    // bopping to the music
+    headRoll: base.headRoll + k * 0.13 * Math.sin(w * 6.3 + ph),
+    headPitch: base.headPitch + k * 0.06 * Math.sin(w * 12.6 + ph),
+  };
+}
+
 /** A little variety for seated passengers so the cabin looks alive */
 export function seatedVariant(seed: number): Pose {
   const r = (k: number) => (((seed >>> k) & 255) / 255) * 2 - 1;
